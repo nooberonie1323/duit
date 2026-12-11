@@ -1,4 +1,5 @@
 import { toDateStr } from '@/lib/db';
+import { addToPoolSnapshot } from '@/services/poolSnapshotService';
 import { setOpeningSavingsBalance } from '@/services/savingsService';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
@@ -56,7 +57,37 @@ export async function deleteReservation(
   db: SQLiteDatabase,
   reservationId: number
 ): Promise<void> {
-  await db.runAsync('DELETE FROM reservations WHERE id = ?', [reservationId]);
+  await db.execAsync('BEGIN');
+  try {
+    const reservation = await db.getFirstAsync<{ cycle_id: number; amount: number }>(
+      'SELECT cycle_id, amount FROM reservations WHERE id = ?',
+      [reservationId]
+    );
+    if (!reservation) {
+      await db.execAsync('COMMIT');
+      return;
+    }
+
+    const releasedRow = await db.getFirstAsync<{ released: number }>(
+      `SELECT COALESCE(SUM(amount), 0) as released
+       FROM reservation_transactions
+       WHERE reservation_id = ? AND type = 'release' AND voided_at IS NULL`,
+      [reservationId]
+    );
+    const released = releasedRow?.released ?? 0;
+    const remaining = Math.max(0, reservation.amount - released);
+
+    // For a reviewed cycle the budget snapshot must be credited with the
+    // unspent money; for an unreviewed cycle removing the row is enough
+    // because the budget is recomputed from raw rows.
+    await addToPoolSnapshot(db, reservation.cycle_id, remaining);
+
+    await db.runAsync('DELETE FROM reservations WHERE id = ?', [reservationId]);
+    await db.execAsync('COMMIT');
+  } catch (e) {
+    await db.execAsync('ROLLBACK');
+    throw e;
+  }
 }
 
 export async function createCycle(db: SQLiteDatabase, input: CreateCycleInput): Promise<number> {

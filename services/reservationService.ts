@@ -1,3 +1,4 @@
+import { addToPoolSnapshot, subtractFromPoolSnapshot } from '@/services/poolSnapshotService';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export type ReservationTransactionType = 'spend' | 'release';
@@ -22,16 +23,6 @@ export async function getReservationTransactions(
   );
 }
 
-async function getLastReviewedDayId(db: SQLiteDatabase, cycleId: number): Promise<number | null> {
-  const lastReview = await db.getFirstAsync<{ id: number }>(
-    `SELECT id FROM days
-     WHERE cycle_id = ? AND reviewed_at IS NOT NULL AND pool_after_review IS NOT NULL
-     ORDER BY date DESC LIMIT 1`,
-    [cycleId]
-  );
-  return lastReview?.id ?? null;
-}
-
 export async function addReservationTransaction(
   db: SQLiteDatabase,
   cycleId: number,
@@ -47,13 +38,9 @@ export async function addReservationTransaction(
       [reservationId, type, amount, note.trim() || null]
     );
     if (type === 'release') {
-      const dayId = await getLastReviewedDayId(db, cycleId);
-      if (dayId !== null) {
-        await db.runAsync(
-          'UPDATE days SET pool_after_review = pool_after_review + ? WHERE id = ?',
-          [amount, dayId]
-        );
-      }
+      // A release returns reserved money to the budget pool, so a reviewed
+      // cycle's snapshot must grow by the same amount.
+      await addToPoolSnapshot(db, cycleId, amount);
     }
     await db.execAsync('COMMIT');
   } catch (e) {
@@ -77,13 +64,9 @@ export async function deleteLastTransaction(
   try {
     await db.runAsync('DELETE FROM reservation_transactions WHERE id = ?', [last.id]);
     if (last.type === 'release') {
-      const dayId = await getLastReviewedDayId(db, cycleId);
-      if (dayId !== null) {
-        await db.runAsync(
-          'UPDATE days SET pool_after_review = pool_after_review - ? WHERE id = ?',
-          [last.amount, dayId]
-        );
-      }
+      // Undoing a release takes the money back out of the pool, so the
+      // snapshot shrinks by the same amount. Spend rows never touch it.
+      await subtractFromPoolSnapshot(db, cycleId, last.amount);
     }
     await db.execAsync('COMMIT');
   } catch (e) {
