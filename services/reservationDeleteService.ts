@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { addToPoolSnapshot } from '@/services/poolSnapshotService';
-import { recordSavingsMovement } from '@/services/savingsService';
+import { addToPoolSnapshot, subtractFromPoolSnapshot } from '@/services/poolSnapshotService';
+import { getSavingsBalance, recordSavingsMovement } from '@/services/savingsService';
 
 export type DeleteDestination = 'pool' | 'savings';
 export type ReservationDeleteMode = 'unused' | 'archive' | 'mistake';
@@ -13,6 +13,8 @@ export interface DeleteReservationOptions {
 
 export const RESERVATION_DELETE_RELEASE_NOTE = 'Moved during reservation deletion';
 
+const MONEY_EPSILON = 0.005;
+
 interface ReservationForDelete {
   cycle_id: number;
   name: string;
@@ -20,6 +22,17 @@ interface ReservationForDelete {
   deleted_at: string | null;
   archived_at: string | null;
   is_loan_linked: number;
+}
+
+interface ReservationDeletionAudit {
+  id: number;
+  cycle_id: number;
+  reservation_id: number;
+  name: string;
+  remaining_moved: number;
+  destination: DeleteDestination;
+  was_mistake: number;
+  archived: number;
 }
 
 // Moves money that is no longer reserved to the chosen destination. Callers
@@ -59,7 +72,7 @@ export async function deleteReservation(
   db: SQLiteDatabase,
   reservationId: number,
   options: DeleteReservationOptions
-): Promise<void> {
+): Promise<number | null> {
   await db.execAsync('BEGIN');
   try {
     const reservation = await db.getFirstAsync<ReservationForDelete>(
@@ -73,7 +86,7 @@ export async function deleteReservation(
     );
     if (!reservation || reservation.deleted_at !== null || reservation.archived_at !== null) {
       await db.execAsync('COMMIT');
-      return;
+      return null;
     }
     if (reservation.is_loan_linked === 1) {
       throw new Error('Loan-payment reservations cannot be deleted');
@@ -176,7 +189,7 @@ export async function deleteReservation(
       auditReason = reason;
     }
 
-    await db.runAsync(
+    const auditResult = await db.runAsync(
       `INSERT INTO reservation_deletions
          (cycle_id, reservation_id, name, original_amount, spent_amount, released_amount,
           remaining_moved, destination, was_mistake, archived, reason)
@@ -195,6 +208,114 @@ export async function deleteReservation(
         auditReason,
       ]
     );
+
+    await db.execAsync('COMMIT');
+    return auditResult.lastInsertRowId;
+  } catch (e) {
+    await db.execAsync('ROLLBACK');
+    throw e;
+  }
+}
+
+// Reverses one reservation deletion exactly: the moved money goes back to its
+// original destination, the release row written by the deletion is removed and
+// the reservation becomes active again. The audit row is deleted so the same
+// deletion can never be undone twice.
+export async function undoReservationDeletion(
+  db: SQLiteDatabase,
+  deletionId: number
+): Promise<void> {
+  await db.execAsync('BEGIN');
+  try {
+    const audit = await db.getFirstAsync<ReservationDeletionAudit>(
+      `SELECT id, cycle_id, reservation_id, name, remaining_moved, destination,
+              was_mistake, archived
+       FROM reservation_deletions
+       WHERE id = ?`,
+      [deletionId]
+    );
+    if (!audit) {
+      await db.execAsync('COMMIT');
+      return;
+    }
+
+    const reservation = await db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM reservations WHERE id = ?',
+      [audit.reservation_id]
+    );
+    if (!reservation) {
+      throw new Error('Cannot undo this reservation deletion: the reservation no longer exists');
+    }
+
+    const amount = audit.remaining_moved;
+    if (amount > 0) {
+      if (audit.destination === 'pool') {
+        await subtractFromPoolSnapshot(db, audit.cycle_id, amount);
+      } else {
+        const cycle = await db.getFirstAsync<{ savings: number }>(
+          'SELECT savings FROM cycles WHERE id = ?',
+          [audit.cycle_id]
+        );
+        const cycleSavings = cycle?.savings ?? 0;
+        const accountBalance = await getSavingsBalance(db);
+        if (cycleSavings + MONEY_EPSILON < amount) {
+          throw new Error('Cannot undo this reservation deletion: the cycle no longer holds enough savings');
+        }
+        if (accountBalance + MONEY_EPSILON < amount) {
+          throw new Error('Cannot undo this reservation deletion: the savings balance is too low');
+        }
+        await db.runAsync(
+          'UPDATE cycles SET savings = savings - ? WHERE id = ?',
+          [amount, audit.cycle_id]
+        );
+        await recordSavingsMovement(db, {
+          cycleId: audit.cycle_id,
+          type: 'withdrawal',
+          amount: -amount,
+          note: `Undo reservation deletion: ${audit.name}`,
+        });
+      }
+    }
+
+    if (amount > 0 && (audit.archived === 1 || audit.was_mistake === 1)) {
+      const releaseRow = await db.getFirstAsync<{ id: number }>(
+        `SELECT id FROM reservation_transactions
+         WHERE reservation_id = ?
+           AND type = 'release'
+           AND note = ?
+           AND voided_at IS NULL
+           AND ABS(amount - ?) < ?
+         ORDER BY id DESC
+         LIMIT 1`,
+        [audit.reservation_id, RESERVATION_DELETE_RELEASE_NOTE, amount, MONEY_EPSILON]
+      );
+      if (!releaseRow) {
+        throw new Error('Cannot undo this reservation deletion: its release transaction is missing');
+      }
+      await db.runAsync('DELETE FROM reservation_transactions WHERE id = ?', [releaseRow.id]);
+    }
+
+    if (audit.was_mistake === 1) {
+      await db.runAsync(
+        `UPDATE reservation_transactions
+         SET voided_at = NULL
+         WHERE reservation_id = ? AND type = 'spend' AND voided_at IS NOT NULL`,
+        [audit.reservation_id]
+      );
+    }
+
+    await db.runAsync(
+      `UPDATE reservations
+       SET deleted_at = NULL,
+           archived_at = NULL,
+           delete_reason = NULL,
+           delete_destination = NULL,
+           delete_was_mistake = 0
+       WHERE id = ?`,
+      [audit.reservation_id]
+    );
+
+    await db.runAsync('DELETE FROM reservation_deletions WHERE id = ?', [deletionId]);
 
     await db.execAsync('COMMIT');
   } catch (e) {

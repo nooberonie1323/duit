@@ -23,6 +23,7 @@ import {
 } from '@/services/cycleService';
 import {
   deleteReservation,
+  undoReservationDeletion,
   type DeleteDestination,
   type ReservationDeleteMode,
 } from '@/services/reservationDeleteService';
@@ -56,6 +57,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorToast } from '@/components/ui/ErrorToast';
+import { UndoToast } from '@/components/ui/UndoToast';
 import { ActivityIndicator, AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -159,6 +161,11 @@ export default function HomeScreen() {
   // Error toast
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
+
+  // Undo toast (reservation deletion)
+  const [undoDeletionId, setUndoDeletionId] = useState<number | null>(null);
+  const [undoToastMessage, setUndoToastMessage] = useState('');
+  const [undoInProgress, setUndoInProgress] = useState(false);
 
   const load = useCallback(async () => {
     const [settings, cycleData, openPlan, savingsBalance, savingsHistory] = await Promise.all([
@@ -306,6 +313,7 @@ export default function HomeScreen() {
 
   // ── Reservation handlers ────────────────────────────────────────────────────
   async function openReservation(r: ReservationRow) {
+    setUndoDeletionId(null);
     setSelectedReservation(r);
     setResAmount(''); setResNote(''); setResConfirmingRelease(false);
     setResTransactions(await getReservationTransactions(db, r.id));
@@ -365,7 +373,7 @@ export default function HomeScreen() {
     const mode: ReservationDeleteMode = hasHistory ? resDeleteHistoryAction : 'unused';
     setResSaving(true);
     try {
-      await deleteReservation(db, selectedReservation.id, {
+      const deletionId = await deleteReservation(db, selectedReservation.id, {
         destination: resDeleteDestination,
         mode,
         reason: hasHistory ? resDeleteReason.trim() : '',
@@ -373,11 +381,33 @@ export default function HomeScreen() {
       await load();
       setShowResDeleteConfirm(false);
       closeReservation();
+      if (deletionId !== null) {
+        setUndoToastMessage(mode === 'archive' ? 'Reservation archived' : 'Reservation deleted');
+        setUndoDeletionId(deletionId);
+      } else {
+        setUndoDeletionId(null);
+      }
     } catch (e) {
       console.error('[reservation delete error]', e);
       showError('Failed to delete reservation.');
     } finally {
       setResSaving(false);
+    }
+  }
+
+  async function handleUndoReservationDelete() {
+    if (undoDeletionId === null || undoInProgress) return;
+    setUndoInProgress(true);
+    try {
+      await undoReservationDeletion(db, undoDeletionId);
+      setUndoDeletionId(null);
+      setUndoToastMessage('');
+      await load();
+    } catch (e) {
+      console.error('[reservation undo delete error]', e);
+      showError(e instanceof Error ? e.message : 'Failed to undo the reservation deletion.');
+    } finally {
+      setUndoInProgress(false);
     }
   }
 
@@ -808,6 +838,7 @@ export default function HomeScreen() {
         onUseFullAmount={() => setResAmount(String(resRemaining))}
         onUndoLast={handleResUndoLast}
         onDeleteReservation={() => {
+          setUndoDeletionId(null);
           setResDeleteDestination('pool');
           setResDeleteHistoryAction('archive');
           setResDeleteReason('');
@@ -845,6 +876,14 @@ export default function HomeScreen() {
         onContinue={() => setSavingsStep(2)}
         onBack={() => setSavingsStep(1)}
         onConfirm={handleSavingsWithdraw}
+      />
+      <UndoToast
+        deletionId={undoDeletionId}
+        message={undoToastMessage}
+        onUndo={handleUndoReservationDelete}
+        onDismiss={() => setUndoDeletionId(null)}
+        undoing={undoInProgress}
+        bottomOffset={errorMsg ? navPillOffset + 72 : navPillOffset + 16}
       />
       <ErrorToast
         message={errorMsg}
