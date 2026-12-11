@@ -4,15 +4,7 @@ import { subtractFromPoolSnapshot } from '@/services/poolSnapshotService';
 import { getSavingsBalance, recordSavingsMovement } from '@/services/savingsService';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export type ReservationCreateSource = 'pool' | 'savings';
 export type ReservationFundingSourceType = 'pool' | 'savings' | 'reservation';
-
-export interface CreateSingleSourceReservationInput {
-  cycleId: number;
-  name: string;
-  amount: number;
-  sourceType: ReservationCreateSource;
-}
 
 export interface ReservationFundingLineInput {
   sourceType: ReservationFundingSourceType;
@@ -287,24 +279,4 @@ export async function createFundedReservation(
     await db.execAsync('ROLLBACK');
     throw e;
   }
-}
-
-// Creates a reservation funded by exactly one source: the budget pool or
-// savings. Kept as a thin wrapper so existing callers keep their behaviour.
-export async function createSingleSourceReservation(
-  db: SQLiteDatabase,
-  input: CreateSingleSourceReservationInput
-): Promise<number> {
-  return createFundedReservation(db, {
-    cycleId: input.cycleId,
-    name: input.name,
-    amount: input.amount,
-    funding: [
-      {
-        sourceType: input.sourceType,
-        sourceReservationId: null,
-        amount: input.amount,
-      },
-    ],
-  });
 }

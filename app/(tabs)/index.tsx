@@ -6,6 +6,10 @@ import { MissedReviewState } from '@/components/home/MissedReviewState';
 import { MoneySnapshot } from '@/components/home/MoneySnapshot';
 import { NormalState } from '@/components/home/NormalState';
 import { NewReservationModal } from '@/components/home/NewReservationModal';
+import type {
+  NewReservationFundingLine,
+  NewReservationSourceOption,
+} from '@/components/home/NewReservationModal';
 import { ReservationModal } from '@/components/home/ReservationModal';
 import { ReviewState } from '@/components/home/ReviewState';
 import { SavingsModal } from '@/components/home/SavingsModal';
@@ -28,7 +32,7 @@ import {
   type DeleteDestination,
   type ReservationDeleteMode,
 } from '@/services/reservationDeleteService';
-import { createSingleSourceReservation } from '@/services/reservationCreateService';
+import { createFundedReservation } from '@/services/reservationCreateService';
 import {
   addEntry,
   deleteEntry,
@@ -84,6 +88,10 @@ interface EditingEntry {
 }
 
 type HomeStateType = 'normal' | 'waiting' | 'ended' | 'review' | 'post_review' | 'missed_review' | 'pending';
+
+function formatTaka(amount: number): string {
+  return `৳${Math.floor(Math.max(0, amount)).toLocaleString()}`;
+}
 
 function getHomeState(
   cycleData: ActiveCycleData,
@@ -153,7 +161,7 @@ export default function HomeScreen() {
   const [showNewReservation, setShowNewReservation] = useState(false);
   const [newResName, setNewResName] = useState('');
   const [newResAmount, setNewResAmount] = useState('');
-  const [newResSourceType, setNewResSourceType] = useState<'pool' | 'savings'>('pool');
+  const [newResFundingLines, setNewResFundingLines] = useState<NewReservationFundingLine[]>([]);
   const [newResSaving, setNewResSaving] = useState(false);
   const [newResError, setNewResError] = useState<string | null>(null);
 
@@ -325,7 +333,7 @@ export default function HomeScreen() {
   function openNewReservation() {
     setNewResName('');
     setNewResAmount('');
-    setNewResSourceType('pool');
+    setNewResFundingLines([]);
     setNewResError(null);
     setShowNewReservation(true);
   }
@@ -334,12 +342,36 @@ export default function HomeScreen() {
     setShowNewReservation(false);
     setNewResName('');
     setNewResAmount('');
-    setNewResSourceType('pool');
+    setNewResFundingLines([]);
     setNewResError(null);
   }
 
-  function changeNewReservationSource(source: 'pool' | 'savings') {
-    setNewResSourceType(source);
+  function addNewReservationSource(option: NewReservationSourceOption) {
+    setNewResFundingLines((lines) => {
+      if (lines.some((line) => line.key === option.key)) return lines;
+      return [
+        ...lines,
+        {
+          key: option.key,
+          sourceType: option.sourceType,
+          sourceReservationId: option.sourceReservationId,
+          amount: '',
+        },
+      ];
+    });
+    setNewResError(null);
+  }
+
+  function changeNewReservationFundingAmount(key: string, value: string) {
+    const sanitized = value.replace(/[^0-9.]/g, '');
+    setNewResFundingLines((lines) =>
+      lines.map((line) => (line.key === key ? { ...line, amount: sanitized } : line))
+    );
+    setNewResError(null);
+  }
+
+  function removeNewReservationSource(key: string) {
+    setNewResFundingLines((lines) => lines.filter((line) => line.key !== key));
     setNewResError(null);
   }
 
@@ -348,11 +380,15 @@ export default function HomeScreen() {
     setNewResSaving(true);
     setNewResError(null);
     try {
-      await createSingleSourceReservation(db, {
+      await createFundedReservation(db, {
         cycleId: data.cycleData.cycle.id,
         name: newResName,
-        amount: parseFloat(newResAmount),
-        sourceType: newResSourceType,
+        amount: newResAmountNum,
+        funding: newResFundingLines.map((line) => ({
+          sourceType: line.sourceType,
+          sourceReservationId: line.sourceReservationId,
+          amount: parseFloat(line.amount) || 0,
+        })),
       });
       closeNewReservation();
       await load();
@@ -556,43 +592,101 @@ export default function HomeScreen() {
     : null;
   const savingsCanContinue = savingsAmountValid && !savingsAmountError;
 
-  // New reservation (funded from the budget pool or savings)
+  // New reservation (funded from the pool, savings, or other reservations)
   const availablePool = Math.max(0, remainingPool);
   const availableSavings = Math.max(
     0,
     Math.min(savingsBalance, cycleData.cycle.savings)
   );
-  const newResAvailableAmount =
-    newResSourceType === 'pool' ? availablePool : availableSavings;
+  const newResSourceOptions: NewReservationSourceOption[] = [
+    {
+      key: 'pool',
+      label: 'Budget pool',
+      sourceType: 'pool',
+      sourceReservationId: null,
+      available: availablePool,
+    },
+    {
+      key: 'savings',
+      label: 'Savings',
+      sourceType: 'savings',
+      sourceReservationId: null,
+      available: availableSavings,
+    },
+    ...cycleData.reservations
+      .filter((r) => r.is_loan_linked !== 1)
+      .map((r) => {
+        const remaining = Math.max(0, r.amount - r.spent - r.released);
+        return {
+          key: `reservation:${r.id}`,
+          label: r.name,
+          sourceType: 'reservation' as const,
+          sourceReservationId: r.id,
+          available: remaining,
+        };
+      })
+      .filter((option) => option.available > 0),
+  ];
   const newResNameTrimmed = newResName.trim();
   const newResAmountNum = parseFloat(newResAmount) || 0;
   const newResAmountValid = Number.isFinite(newResAmountNum) && newResAmountNum > 0;
   const newResDuplicate = cycleData.reservations.some(
     r => r.name.trim().toLowerCase() === newResNameTrimmed.toLowerCase()
   );
-  const newResOverAllocation =
-    newResAmountValid && newResAmountNum > newResAvailableAmount + 0.005;
+  const newResParsedLines = newResFundingLines.map((line) => {
+    const option = newResSourceOptions.find((o) => o.key === line.key);
+    const parsed = parseFloat(line.amount);
+    const lineAmount = Number.isFinite(parsed) ? parsed : 0;
+    return {
+      line,
+      option,
+      amount: lineAmount,
+      isValid: lineAmount > 0 && option !== undefined && lineAmount <= option.available + 0.005,
+    };
+  });
+  const newResAllLinesValid = newResParsedLines.every((entry) => entry.isValid);
+  const newResFundedTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + (entry.isValid ? entry.amount : 0),
+    0
+  );
+  const newResFundingMatches =
+    newResAmountValid &&
+    Math.abs(newResFundedTotal - newResAmountNum) <= 0.005;
+  const newResOverAllocationEntry = newResParsedLines.find(
+    (entry) => entry.option !== undefined && entry.amount > entry.option.available + 0.005
+  );
+  const newResFundingExceeds =
+    newResAmountValid &&
+    newResFundedTotal > newResAmountNum + 0.005;
   const newResErrorMessage = newResDuplicate
     ? 'A reservation with this name already exists'
-    : newResOverAllocation
-      ? newResSourceType === 'pool'
-        ? 'That is more than the available budget pool'
-        : 'That is more than your available savings'
-      : null;
+    : newResOverAllocationEntry
+      ? `${newResOverAllocationEntry.option?.label ?? 'That source'} only has ${formatTaka(newResOverAllocationEntry.option?.available ?? 0)} available`
+      : newResFundingExceeds
+        ? 'Funding exceeds the reservation amount'
+        : null;
   const newResCanContinue =
     newResNameTrimmed.length > 0 &&
     newResNameTrimmed.length <= 40 &&
     newResAmountValid &&
     !newResDuplicate &&
-    !newResOverAllocation;
+    newResFundingLines.length > 0 &&
+    newResAllLinesValid &&
+    newResFundingMatches;
+  const newResPoolTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + (entry.line.sourceType === 'pool' ? entry.amount : 0),
+    0
+  );
+  const newResSavingsTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + (entry.line.sourceType === 'savings' ? entry.amount : 0),
+    0
+  );
   const newResProjectedDaily =
-    newResAmountValid && cycleData.daysLeft > 0
-      ? newResSourceType === 'pool'
-        ? (cycleData.leftInCycle - newResAmountNum) / cycleData.daysLeft
-        : cycleData.leftInCycle / cycleData.daysLeft
+    cycleData.daysLeft > 0
+      ? (cycleData.leftInCycle - newResPoolTotal) / cycleData.daysLeft
       : null;
   const newResProjectedSavings =
-    newResSourceType === 'savings' ? savingsBalance - newResAmountNum : null;
+    newResSavingsTotal > 0 ? savingsBalance - newResSavingsTotal : null;
 
   // ── Inline state helpers ────────────────────────────────────────────────────
   function statRow(label: string, value: string, valueColor: string = colors.textPrimary) {
@@ -973,10 +1067,12 @@ export default function HomeScreen() {
         onChangeName={v => { setNewResName(v); setNewResError(null); }}
         amount={newResAmount}
         onChangeAmount={v => { setNewResAmount(v.replace(/[^0-9.]/g, '')); setNewResError(null); }}
-        availablePool={availablePool}
-        availableSavings={availableSavings}
-        sourceType={newResSourceType}
-        onChangeSourceType={changeNewReservationSource}
+        sourceOptions={newResSourceOptions}
+        fundingLines={newResFundingLines}
+        onAddSource={addNewReservationSource}
+        onChangeFundingAmount={changeNewReservationFundingAmount}
+        onRemoveSource={removeNewReservationSource}
+        fundedTotal={newResFundedTotal}
         projectedDaily={newResProjectedDaily}
         projectedSavings={newResProjectedSavings}
         budgetAlert={cycleData.cycle.budget_alert}

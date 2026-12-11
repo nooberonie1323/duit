@@ -1,8 +1,24 @@
 import { useThemeColors } from '@/contexts/theme';
-import { ActivityIndicator, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import type { ReservationFundingSourceType } from '@/services/reservationCreateService';
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useEffect, useState } from 'react';
 
 const NAME_MAX_LENGTH = 40;
+
+export interface NewReservationSourceOption {
+  key: string;
+  label: string;
+  sourceType: ReservationFundingSourceType;
+  sourceReservationId: number | null;
+  available: number;
+}
+
+export interface NewReservationFundingLine {
+  key: string;
+  sourceType: ReservationFundingSourceType;
+  sourceReservationId: number | null;
+  amount: string;
+}
 
 interface Props {
   visible: boolean;
@@ -10,10 +26,12 @@ interface Props {
   onChangeName: (value: string) => void;
   amount: string;
   onChangeAmount: (value: string) => void;
-  availablePool: number;
-  availableSavings: number;
-  sourceType: 'pool' | 'savings';
-  onChangeSourceType: (source: 'pool' | 'savings') => void;
+  sourceOptions: NewReservationSourceOption[];
+  fundingLines: NewReservationFundingLine[];
+  onAddSource: (option: NewReservationSourceOption) => void;
+  onChangeFundingAmount: (key: string, value: string) => void;
+  onRemoveSource: (key: string) => void;
+  fundedTotal: number;
   projectedDaily: number | null;
   projectedSavings: number | null;
   budgetAlert: number;
@@ -35,10 +53,12 @@ export function NewReservationModal({
   onChangeName,
   amount,
   onChangeAmount,
-  availablePool,
-  availableSavings,
-  sourceType,
-  onChangeSourceType,
+  sourceOptions,
+  fundingLines,
+  onAddSource,
+  onChangeFundingAmount,
+  onRemoveSource,
+  fundedTotal,
   projectedDaily,
   projectedSavings,
   budgetAlert,
@@ -59,69 +79,20 @@ export function NewReservationModal({
 
   const amountNum = parseFloat(amount) || 0;
   const isBelowAlert =
-    sourceType === 'pool' &&
     budgetAlert > 0 &&
     projectedDaily !== null &&
     projectedDaily < budgetAlert;
-  const sourceLabel = sourceType === 'pool' ? 'Budget pool' : 'Savings';
+  const hasPoolFunding = fundingLines.some((line) => line.sourceType === 'pool');
+  const hasSavingsFunding = fundingLines.some((line) => line.sourceType === 'savings');
+  const savingsTotal = fundingLines.reduce(
+    (sum, line) => sum + (line.sourceType === 'savings' ? parseFloat(line.amount) || 0 : 0),
+    0
+  );
+  const remainingAmount = Math.max(0, amountNum - fundedTotal);
+  const isFullyFunded = amountNum > 0 && Math.abs(amountNum - fundedTotal) <= 0.005;
 
-  function sourceRow(
-    label: string,
-    detail: string,
-    value: 'pool' | 'savings'
-  ) {
-    const isSelected = sourceType === value;
-    return (
-      <Pressable
-        onPress={() => onChangeSourceType(value)}
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          backgroundColor: colors.background,
-          borderRadius: 12,
-          borderWidth: 1.5,
-          borderColor: isSelected ? colors.primary : colors.border,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
-          marginBottom: 8,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View
-            style={{
-              width: 18,
-              height: 18,
-              borderRadius: 9,
-              borderWidth: 1.5,
-              borderColor: isSelected ? colors.primary : colors.border,
-              backgroundColor: isSelected ? colors.primary : 'transparent',
-              marginRight: 10,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {isSelected && (
-              <Text style={{ fontSize: 11, color: '#fff', fontFamily: 'PlusJakartaSans_700Bold', lineHeight: 14 }}>
-                ✓
-              </Text>
-            )}
-          </View>
-          <Text
-            style={{
-              fontSize: 15,
-              fontFamily: isSelected ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_400Regular',
-              color: isSelected ? colors.textPrimary : colors.textSecondary,
-            }}
-          >
-            {label}
-          </Text>
-        </View>
-        <Text style={{ fontSize: 14, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textPrimary }}>
-          {detail}
-        </Text>
-      </Pressable>
-    );
+  function optionForLine(line: NewReservationFundingLine): NewReservationSourceOption | undefined {
+    return sourceOptions.find((option) => option.key === line.key);
   }
 
   return (
@@ -130,7 +101,7 @@ export function NewReservationModal({
         style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 24 }}
         onPress={onClose}
       >
-        <Pressable onPress={() => {}} style={{ width: '100%' }}>
+        <Pressable onPress={() => {}} style={{ width: '100%', maxHeight: '85%' }}>
           <View style={{ backgroundColor: colors.card, borderRadius: 20, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 20 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
               <View style={{ flex: 1 }}>
@@ -139,9 +110,7 @@ export function NewReservationModal({
                 </Text>
                 {step === 1 && (
                   <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, marginTop: 2 }}>
-                    {sourceType === 'pool'
-                      ? `Available from budget: ${formatTaka(availablePool)}`
-                      : `Available from savings: ${formatTaka(availableSavings)}`}
+                    Fund it from the pool, savings, or another reservation.
                   </Text>
                 )}
               </View>
@@ -151,7 +120,12 @@ export function NewReservationModal({
             </View>
 
             {step === 1 ? (
-              <View>
+              <ScrollView
+                style={{ maxHeight: 480 }}
+                contentContainerStyle={{ paddingBottom: 4 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
                 <Text style={{ fontSize: 11, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textSecondary, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 6 }}>
                   Name
                 </Text>
@@ -174,7 +148,7 @@ export function NewReservationModal({
                   backgroundColor: colors.background, borderRadius: 12, borderWidth: 1.5,
                   borderColor: amountNum > 0 ? colors.primary : colors.border,
                   paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center',
-                  marginBottom: error ? 8 : 14,
+                  marginBottom: 14,
                 }}>
                   <Text style={{ fontSize: 18, color: amount ? colors.textPrimary : colors.textSecondary, fontFamily: 'PlusJakartaSans_700Bold', marginRight: 4 }}>৳</Text>
                   <TextInput
@@ -188,10 +162,125 @@ export function NewReservationModal({
                 </View>
 
                 <Text style={{ fontSize: 11, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textSecondary, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 6 }}>
-                  Fund from
+                  Funding sources
                 </Text>
-                {sourceRow('Budget pool', formatTaka(availablePool), 'pool')}
-                {sourceRow('Savings', formatTaka(availableSavings), 'savings')}
+                {sourceOptions.map((option) => {
+                  const isAdded = fundingLines.some((line) => line.key === option.key);
+                  const canAdd = option.available > 0 && !isAdded;
+                  return (
+                    <View
+                      key={option.key}
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        backgroundColor: colors.background,
+                        borderRadius: 12,
+                        borderWidth: 1.5,
+                        borderColor: isAdded ? colors.primary : colors.border,
+                        paddingHorizontal: 14,
+                        paddingVertical: 10,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <View style={{ flex: 1, marginRight: 10 }}>
+                        <Text style={{ fontSize: 15, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textPrimary }} numberOfLines={1}>
+                          {option.label}
+                        </Text>
+                        <Text style={{ fontSize: 12, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, marginTop: 2 }}>
+                          Available {formatTaka(option.available)}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => onAddSource(option)}
+                        disabled={!canAdd}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 10,
+                          backgroundColor: canAdd ? colors.primary : 'transparent',
+                          borderWidth: canAdd ? 0 : 1,
+                          borderColor: colors.border,
+                          opacity: canAdd ? 1 : 0.6,
+                        }}
+                      >
+                        <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: canAdd ? '#fff' : colors.textSecondary }}>
+                          {isAdded ? 'Added' : 'Add'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+
+                {fundingLines.length > 0 && (
+                  <View style={{ marginTop: 4, marginBottom: 8 }}>
+                    <Text style={{ fontSize: 11, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textSecondary, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>
+                      Selected sources
+                    </Text>
+                    {fundingLines.map((line) => {
+                      const option = optionForLine(line);
+                      const lineAmount = parseFloat(line.amount) || 0;
+                      const overAllocated = option !== undefined && lineAmount > option.available + 0.005;
+                      return (
+                        <View
+                          key={line.key}
+                          style={{
+                            backgroundColor: colors.background,
+                            borderRadius: 12,
+                            borderWidth: 1.5,
+                            borderColor: overAllocated ? colors.error : colors.border,
+                            paddingHorizontal: 14,
+                            paddingVertical: 12,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <View style={{ flex: 1, marginRight: 10 }}>
+                              <Text style={{ fontSize: 14, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textPrimary }} numberOfLines={1}>
+                                {option?.label ?? line.key}
+                              </Text>
+                              <Text style={{ fontSize: 12, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, marginTop: 2 }}>
+                                Available {formatTaka(option?.available ?? 0)}
+                              </Text>
+                            </View>
+                            <Pressable onPress={() => onRemoveSource(line.key)} hitSlop={8}>
+                              <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.error }}>Remove</Text>
+                            </Pressable>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <Text style={{ fontSize: 16, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_700Bold', marginRight: 4 }}>৳</Text>
+                            <TextInput
+                              value={line.amount}
+                              onChangeText={(value) => onChangeFundingAmount(line.key, value)}
+                              placeholder="0"
+                              placeholderTextColor={colors.textSecondary}
+                              keyboardType="decimal-pad"
+                              style={{ flex: 1, fontSize: 18, color: colors.textPrimary, fontFamily: 'PlusJakartaSans_700Bold' }}
+                            />
+                          </View>
+                          {overAllocated && (
+                            <Text style={{ fontSize: 12, color: colors.error, fontFamily: 'PlusJakartaSans_500Medium', marginTop: 6 }}>
+                              Exceeds available {formatTaka(option?.available ?? 0)}
+                            </Text>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: error ? 8 : 14 }}>
+                  <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: isFullyFunded ? colors.primary : colors.textSecondary }}>
+                    {`Funded ${formatTaka(fundedTotal)} of ${formatTaka(amountNum)}`}
+                  </Text>
+                  {isFullyFunded ? (
+                    <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.primary }}>✓ Fully funded</Text>
+                  ) : amountNum > 0 ? (
+                    <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>
+                      {formatTaka(remainingAmount)} remaining
+                    </Text>
+                  ) : null}
+                </View>
 
                 {error && (
                   <View style={{ backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, marginBottom: 12, marginTop: 6 }}>
@@ -206,9 +295,13 @@ export function NewReservationModal({
                 >
                   <Text style={{ fontSize: 15, color: '#fff', fontFamily: 'PlusJakartaSans_600SemiBold' }}>Continue →</Text>
                 </Pressable>
-              </View>
+              </ScrollView>
             ) : (
-              <View>
+              <ScrollView
+                style={{ maxHeight: 480 }}
+                contentContainerStyle={{ paddingBottom: 4 }}
+                showsVerticalScrollIndicator={false}
+              >
                 <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 16, gap: 10 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                     <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>Name</Text>
@@ -219,12 +312,31 @@ export function NewReservationModal({
                     <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>Amount</Text>
                     <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary }}>{formatTaka(amountNum)}</Text>
                   </View>
-                  <View style={{ height: 1, backgroundColor: colors.border }} />
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                    <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>Source</Text>
-                    <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_700Bold', color: colors.primary }}>{sourceLabel}</Text>
-                  </View>
-                  {sourceType === 'savings' && (
+                  {fundingLines.map((line) => {
+                    const option = optionForLine(line);
+                    const lineAmount = parseFloat(line.amount) || 0;
+                    const leftover = (option?.available ?? 0) - lineAmount;
+                    return (
+                      <View key={line.key}>
+                        <View style={{ height: 1, backgroundColor: colors.border }} />
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, flex: 1, marginRight: 10 }} numberOfLines={1}>
+                            {option?.label ?? line.key}
+                          </Text>
+                          <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary }}>
+                            {formatTaka(lineAmount)}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
+                          <Text style={{ fontSize: 12, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>Left after</Text>
+                          <Text style={{ fontSize: 12, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary }}>
+                            {formatTaka(leftover)}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                  {hasSavingsFunding && (
                     <>
                       <View style={{ height: 1, backgroundColor: colors.border }} />
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -244,7 +356,7 @@ export function NewReservationModal({
                   </View>
                 </View>
 
-                {isBelowAlert && (
+                {isBelowAlert && hasPoolFunding && (
                   <View style={{ backgroundColor: '#FFFBEB', borderRadius: 10, padding: 10, marginBottom: 16, borderWidth: 1, borderColor: '#FDE68A' }}>
                     <Text style={{ fontSize: 13, color: '#92400E', fontFamily: 'PlusJakartaSans_400Regular', lineHeight: 19 }}>
                       {`⚡ This drops your daily budget below the ${formatTaka(budgetAlert)} alert.`}
@@ -252,10 +364,10 @@ export function NewReservationModal({
                   </View>
                 )}
 
-                {sourceType === 'savings' && (
+                {hasSavingsFunding && (
                   <View style={{ backgroundColor: '#EFF6FF', borderRadius: 10, padding: 10, marginBottom: 16, borderWidth: 1, borderColor: '#BFDBFE' }}>
                     <Text style={{ fontSize: 13, color: '#1E40AF', fontFamily: 'PlusJakartaSans_400Regular', lineHeight: 19 }}>
-                      {`This moves ${formatTaka(amountNum)} from your savings into the reservation.`}
+                      {`This moves ${formatTaka(savingsTotal)} from your savings into the reservation.`}
                     </Text>
                   </View>
                 )}
@@ -285,7 +397,7 @@ export function NewReservationModal({
                     <Text style={{ fontSize: 15, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Back</Text>
                   </Pressable>
                 </View>
-              </View>
+              </ScrollView>
             )}
           </View>
         </Pressable>
