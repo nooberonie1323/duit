@@ -88,16 +88,17 @@ export async function getCloseCycleData(
     spent: number;
     released: number;
     is_auto_loan: number;
+    archived_at: string | null;
   }>(
-    `SELECT r.id, r.name, r.amount,
+    `SELECT r.id, r.name, r.amount, r.archived_at,
             COALESCE(SUM(CASE WHEN rt.type = 'spend' THEN rt.amount ELSE 0 END), 0) as spent,
             COALESCE(SUM(CASE WHEN rt.type = 'release' THEN rt.amount ELSE 0 END), 0) as released,
             CASE WHEN EXISTS (
               SELECT 1 FROM loan_repayment_records lrr WHERE lrr.reservation_id = r.id
             ) THEN 1 ELSE 0 END as is_auto_loan
      FROM reservations r
-     LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id
-     WHERE r.cycle_id = ?
+     LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id AND rt.voided_at IS NULL
+     WHERE r.cycle_id = ? AND r.deleted_at IS NULL
      GROUP BY r.id
      ORDER BY r.id ASC`,
     [cycle.id]
@@ -111,7 +112,8 @@ export async function getCloseCycleData(
     .reduce((sum, row) => sum + Math.max(0, row.amount - row.spent - row.released), 0);
 
   const reservations = reservationRows
-    .filter(row => row.is_auto_loan === 0)
+    // Archived reservations have had nothing left to carry over.
+    .filter(row => row.is_auto_loan === 0 && row.archived_at === null)
     .map(row => ({
       reservationId: row.id,
       name: row.name,

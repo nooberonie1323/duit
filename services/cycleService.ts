@@ -23,6 +23,8 @@ export interface ReservationRow {
   amount: number;
   spent: number;
   released: number;
+  archived_at: string | null;
+  deleted_at: string | null;
 }
 
 export interface CreateCycleInput {
@@ -103,18 +105,26 @@ export async function getActiveCycle(db: SQLiteDatabase): Promise<ActiveCycleDat
   );
   if (!cycle) return null;
 
-  const reservations = await db.getAllAsync<ReservationRow>(
-    `SELECT r.id, r.cycle_id, r.name, r.amount,
+  // Deleted reservations are excluded from money totals entirely. Archived ones
+  // stay in the total because their spent portion must not silently return to the
+  // budget (their remaining release happens in a later phase).
+  const reservationRows = await db.getAllAsync<ReservationRow>(
+    `SELECT r.id, r.cycle_id, r.name, r.amount, r.archived_at, r.deleted_at,
             COALESCE(SUM(CASE WHEN rt.type = 'spend' THEN rt.amount ELSE 0 END), 0) as spent,
             COALESCE(SUM(CASE WHEN rt.type = 'release' THEN rt.amount ELSE 0 END), 0) as released
      FROM reservations r
-     LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id
+     LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id AND rt.voided_at IS NULL
      WHERE r.cycle_id = ?
      GROUP BY r.id`,
     [cycle.id]
   );
 
-  const reservationsTotal = reservations.reduce((s, r) => s + (r.amount - r.released), 0);
+  const reservations = reservationRows.filter(
+    row => row.deleted_at === null && row.archived_at === null
+  );
+  const reservationsTotal = reservationRows
+    .filter(row => row.deleted_at === null)
+    .reduce((s, r) => s + (r.amount - r.released), 0);
   const pool = cycle.income - cycle.already_spent + cycle.pool_leftover;
 
   const today = new Date();

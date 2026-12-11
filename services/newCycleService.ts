@@ -440,8 +440,8 @@ export async function applyPlan(
                 r.amount - COALESCE(SUM(CASE WHEN rt.type IN ('spend', 'release') THEN rt.amount ELSE 0 END), 0) as remaining
          FROM reservations r
          JOIN loan_repayment_records lrr ON lrr.reservation_id = r.id
-         LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id
-         WHERE r.cycle_id = ?
+         LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id AND rt.voided_at IS NULL
+         WHERE r.cycle_id = ? AND r.deleted_at IS NULL
          GROUP BY r.id`,
         [plan.source_cycle_id]
       );

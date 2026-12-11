@@ -101,6 +101,7 @@ export async function getLoans(db: SQLiteDatabase): Promise<LoanWithComputed[]> 
          SELECT 1 FROM reservation_transactions rt
          WHERE rt.reservation_id = rr.reservation_id
          AND rt.type = 'spend'
+         AND rt.voided_at IS NULL
        )`,
       [loan.id]
     );
@@ -258,6 +259,7 @@ export async function getActiveBorrowedLoansForCycle(
            SELECT 1 FROM reservation_transactions rt
            WHERE rt.reservation_id = rr.reservation_id
            AND rt.type = 'spend'
+           AND rt.voided_at IS NULL
          )
        ) as months_paid
      FROM loans l

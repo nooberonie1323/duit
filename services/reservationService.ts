@@ -9,6 +9,7 @@ export interface ReservationTransactionRow {
   amount: number;
   note: string | null;
   created_at: string;
+  voided_at: string | null;
 }
 
 export async function getReservationTransactions(
@@ -16,7 +17,7 @@ export async function getReservationTransactions(
   reservationId: number
 ): Promise<ReservationTransactionRow[]> {
   return db.getAllAsync<ReservationTransactionRow>(
-    'SELECT * FROM reservation_transactions WHERE reservation_id = ? ORDER BY id DESC',
+    'SELECT * FROM reservation_transactions WHERE reservation_id = ? AND voided_at IS NULL ORDER BY id DESC',
     [reservationId]
   );
 }
@@ -67,7 +68,7 @@ export async function deleteLastTransaction(
   reservationId: number
 ): Promise<void> {
   const last = await db.getFirstAsync<ReservationTransactionRow>(
-    'SELECT * FROM reservation_transactions WHERE reservation_id = ? ORDER BY id DESC LIMIT 1',
+    'SELECT * FROM reservation_transactions WHERE reservation_id = ? AND voided_at IS NULL ORDER BY id DESC LIMIT 1',
     [reservationId]
   );
   if (!last) return;
