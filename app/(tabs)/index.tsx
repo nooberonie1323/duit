@@ -5,6 +5,7 @@ import { DeleteReservationModal } from '@/components/home/DeleteReservationModal
 import { MissedReviewState } from '@/components/home/MissedReviewState';
 import { MoneySnapshot } from '@/components/home/MoneySnapshot';
 import { NormalState } from '@/components/home/NormalState';
+import { NewReservationModal } from '@/components/home/NewReservationModal';
 import { ReservationModal } from '@/components/home/ReservationModal';
 import { ReviewState } from '@/components/home/ReviewState';
 import { SavingsModal } from '@/components/home/SavingsModal';
@@ -27,6 +28,7 @@ import {
   type DeleteDestination,
   type ReservationDeleteMode,
 } from '@/services/reservationDeleteService';
+import { createPoolReservation } from '@/services/reservationCreateService';
 import {
   addEntry,
   deleteEntry,
@@ -146,6 +148,13 @@ export default function HomeScreen() {
   const [resDeleteDestination, setResDeleteDestination] = useState<DeleteDestination>('pool');
   const [resDeleteHistoryAction, setResDeleteHistoryAction] = useState<'archive' | 'mistake'>('archive');
   const [resDeleteReason, setResDeleteReason] = useState('');
+
+  // New reservation modal
+  const [showNewReservation, setShowNewReservation] = useState(false);
+  const [newResName, setNewResName] = useState('');
+  const [newResAmount, setNewResAmount] = useState('');
+  const [newResSaving, setNewResSaving] = useState(false);
+  const [newResError, setNewResError] = useState<string | null>(null);
 
   // Catch-up
   const [catchUpNote, setCatchUpNote] = useState('');
@@ -312,6 +321,39 @@ export default function HomeScreen() {
   }
 
   // ── Reservation handlers ────────────────────────────────────────────────────
+  function openNewReservation() {
+    setNewResName('');
+    setNewResAmount('');
+    setNewResError(null);
+    setShowNewReservation(true);
+  }
+
+  function closeNewReservation() {
+    setShowNewReservation(false);
+    setNewResName('');
+    setNewResAmount('');
+    setNewResError(null);
+  }
+
+  async function handleCreateNewReservation() {
+    if (!data || newResSaving) return;
+    setNewResSaving(true);
+    setNewResError(null);
+    try {
+      await createPoolReservation(db, {
+        cycleId: data.cycleData.cycle.id,
+        name: newResName,
+        amount: parseFloat(newResAmount),
+      });
+      closeNewReservation();
+      await load();
+    } catch (e) {
+      setNewResError(e instanceof Error ? e.message : 'Failed to create the reservation. Please try again.');
+    } finally {
+      setNewResSaving(false);
+    }
+  }
+
   async function openReservation(r: ReservationRow) {
     setUndoDeletionId(null);
     setSelectedReservation(r);
@@ -504,6 +546,30 @@ export default function HomeScreen() {
     ? `Exceeds ৳${Math.floor(savingsBalance).toLocaleString()} available`
     : null;
   const savingsCanContinue = savingsAmountValid && !savingsAmountError;
+
+  // New reservation (funded from the budget pool only)
+  const availablePool = Math.max(0, remainingPool);
+  const newResNameTrimmed = newResName.trim();
+  const newResAmountNum = parseFloat(newResAmount) || 0;
+  const newResAmountValid = Number.isFinite(newResAmountNum) && newResAmountNum > 0;
+  const newResDuplicate = cycleData.reservations.some(
+    r => r.name.trim().toLowerCase() === newResNameTrimmed.toLowerCase()
+  );
+  const newResOverPool = newResAmountValid && newResAmountNum > availablePool + 0.005;
+  const newResErrorMessage = newResDuplicate
+    ? 'A reservation with this name already exists'
+    : newResOverPool
+      ? 'That is more than the available budget pool'
+      : null;
+  const newResCanContinue =
+    newResNameTrimmed.length > 0 &&
+    newResNameTrimmed.length <= 40 &&
+    newResAmountValid &&
+    !newResDuplicate &&
+    !newResOverPool;
+  const newResProjectedDaily = newResAmountValid && cycleData.daysLeft > 0
+    ? (cycleData.leftInCycle - newResAmountNum) / cycleData.daysLeft
+    : null;
 
   // ── Inline state helpers ────────────────────────────────────────────────────
   function statRow(label: string, value: string, valueColor: string = colors.textPrimary) {
@@ -792,6 +858,7 @@ export default function HomeScreen() {
           onSelectReservation={openReservation}
           savingsBalance={savingsBalance}
           onPressSavings={openSavings}
+          onNewReservation={openNewReservation}
         />
       )}
 
@@ -877,6 +944,23 @@ export default function HomeScreen() {
         onBack={() => setSavingsStep(1)}
         onConfirm={handleSavingsWithdraw}
       />
+      <NewReservationModal
+        visible={showNewReservation}
+        name={newResName}
+        onChangeName={v => { setNewResName(v); setNewResError(null); }}
+        amount={newResAmount}
+        onChangeAmount={v => { setNewResAmount(v.replace(/[^0-9.]/g, '')); setNewResError(null); }}
+        availablePool={availablePool}
+        projectedDaily={newResProjectedDaily}
+        budgetAlert={cycleData.cycle.budget_alert}
+        canContinue={newResCanContinue}
+        saving={newResSaving}
+        error={newResError ?? newResErrorMessage}
+        onClose={closeNewReservation}
+        onContinue={() => setNewResError(null)}
+        onConfirm={handleCreateNewReservation}
+      />
+
       <UndoToast
         deletionId={undoDeletionId}
         message={undoToastMessage}

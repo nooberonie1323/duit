@@ -21,6 +21,7 @@ interface Props {
   onSelectReservation: (r: ReservationRow) => void;
   savingsBalance: number;
   onPressSavings: () => void;
+  onNewReservation: () => void;
 }
 
 const ALL_SNOOZE_OPTIONS = [
@@ -36,6 +37,7 @@ export function NormalState({
   onSelectReservation,
   savingsBalance,
   onPressSavings,
+  onNewReservation,
 }: Props) {
   const colors = useThemeColors();
   const [showSnoozePicker, setShowSnoozePicker] = useState(false);
@@ -109,50 +111,58 @@ export function NormalState({
         <View style={{ height: 12 }} />
 
         {/* Reservations row */}
-        {(cycleData.reservations.length > 0 || savingsBalance > 0) && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
-            style={{ marginBottom: 12 }}
-          >
-            {savingsBalance > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+          style={{ marginBottom: 12 }}
+        >
+          {savingsBalance > 0 && (
+            <Pressable
+              onPress={onPressSavings}
+              style={{
+                borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
+                flexDirection: 'row', alignItems: 'center', gap: 6,
+                backgroundColor: colors.primaryLight,
+              }}
+            >
+              <Text style={{ fontSize: 11, color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Savings</Text>
+              <Text style={{ fontSize: 11, color: colors.primary, fontFamily: 'PlusJakartaSans_700Bold' }}>
+                ৳{Math.floor(savingsBalance).toLocaleString()}
+              </Text>
+            </Pressable>
+          )}
+          {cycleData.reservations.map(r => {
+            const remaining = r.amount - r.spent - r.released;
+            const done = remaining <= 0;
+            return (
               <Pressable
-                onPress={onPressSavings}
+                key={r.id}
+                onPress={() => onSelectReservation(r)}
                 style={{
                   borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
                   flexDirection: 'row', alignItems: 'center', gap: 6,
-                  backgroundColor: colors.primaryLight,
+                  backgroundColor: done ? colors.primaryLight : colors.background,
+                  borderWidth: 1, borderColor: done ? '#86EFAC' : colors.border,
                 }}
               >
-                <Text style={{ fontSize: 11, color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Savings</Text>
-                <Text style={{ fontSize: 11, color: colors.primary, fontFamily: 'PlusJakartaSans_700Bold' }}>
-                  ৳{Math.floor(savingsBalance).toLocaleString()}
-                </Text>
+                {done && <Text style={{ fontSize: 11, color: colors.primary }}>✓</Text>}
+                <Text style={{ fontSize: 11, color: done ? colors.primary : colors.textSecondary, fontFamily: 'PlusJakartaSans_500Medium' }}>{r.name}</Text>
+                <Text style={{ fontSize: 11, color: done ? colors.primary : colors.textPrimary, fontFamily: 'PlusJakartaSans_700Bold' }}>৳{Math.floor(Math.max(0, remaining)).toLocaleString()}</Text>
               </Pressable>
-            )}
-            {cycleData.reservations.map(r => {
-              const remaining = r.amount - r.spent - r.released;
-              const done = remaining <= 0;
-              return (
-                <Pressable
-                  key={r.id}
-                  onPress={() => onSelectReservation(r)}
-                  style={{
-                    borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
-                    flexDirection: 'row', alignItems: 'center', gap: 6,
-                    backgroundColor: done ? colors.primaryLight : colors.background,
-                    borderWidth: 1, borderColor: done ? '#86EFAC' : colors.border,
-                  }}
-                >
-                  {done && <Text style={{ fontSize: 11, color: colors.primary }}>✓</Text>}
-                  <Text style={{ fontSize: 11, color: done ? colors.primary : colors.textSecondary, fontFamily: 'PlusJakartaSans_500Medium' }}>{r.name}</Text>
-                  <Text style={{ fontSize: 11, color: done ? colors.primary : colors.textPrimary, fontFamily: 'PlusJakartaSans_700Bold' }}>৳{Math.floor(Math.max(0, remaining)).toLocaleString()}</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
+            );
+          })}
+          <Pressable
+            onPress={onNewReservation}
+            style={{
+              borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
+              flexDirection: 'row', alignItems: 'center', gap: 6,
+              backgroundColor: colors.primaryLight,
+            }}
+          >
+            <Text style={{ fontSize: 11, color: colors.primary, fontFamily: 'PlusJakartaSans_700Bold' }}>+ New reservation</Text>
+          </Pressable>
+        </ScrollView>
 
         {/* Spending card */}
         <View style={card}>
