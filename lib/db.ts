@@ -48,6 +48,33 @@ export async function migrateDb(db: SQLite.SQLiteDatabase) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- Audit row for a deleted reservation. reservation_id has no FK so the audit survives hard deletes.
+    CREATE TABLE IF NOT EXISTS reservation_deletions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cycle_id INTEGER NOT NULL REFERENCES cycles(id) ON DELETE CASCADE,
+      reservation_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      original_amount REAL NOT NULL,
+      spent_amount REAL NOT NULL DEFAULT 0,
+      released_amount REAL NOT NULL DEFAULT 0,
+      remaining_moved REAL NOT NULL DEFAULT 0,
+      destination TEXT NOT NULL CHECK(destination IN ('pool', 'savings')),
+      was_mistake INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Ledger of how a reservation was funded.
+    CREATE TABLE IF NOT EXISTS reservation_funding (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reservation_id INTEGER NOT NULL REFERENCES reservations(id) ON DELETE CASCADE,
+      source_type TEXT NOT NULL CHECK(source_type IN ('pool', 'reservation', 'savings')),
+      source_reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
+      amount REAL NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS days (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       cycle_id INTEGER NOT NULL REFERENCES cycles(id) ON DELETE CASCADE,
@@ -212,6 +239,14 @@ export async function migrateDb(db: SQLite.SQLiteDatabase) {
   await db.execAsync('ALTER TABLE reservations ADD COLUMN paid_note TEXT').catch(() => {});
   await db.execAsync('ALTER TABLE reservations DROP COLUMN paid_at').catch(() => {});
   await db.execAsync('ALTER TABLE reservations DROP COLUMN paid_note').catch(() => {});
+
+  // Reservation archive/delete metadata (Phase 1 groundwork — not yet read by any query).
+  await db.execAsync('ALTER TABLE reservations ADD COLUMN archived_at TEXT').catch(() => {});
+  await db.execAsync('ALTER TABLE reservations ADD COLUMN deleted_at TEXT').catch(() => {});
+  await db.execAsync('ALTER TABLE reservations ADD COLUMN delete_reason TEXT').catch(() => {});
+  await db.execAsync('ALTER TABLE reservations ADD COLUMN delete_destination TEXT').catch(() => {});
+  await db.execAsync('ALTER TABLE reservations ADD COLUMN delete_was_mistake INTEGER NOT NULL DEFAULT 0').catch(() => {});
+  await db.execAsync('ALTER TABLE reservation_transactions ADD COLUMN voided_at TEXT').catch(() => {});
 
   // Existing cycles keep the old money maths until they end; new cycles will opt in to v2.
   await db.execAsync('ALTER TABLE cycles ADD COLUMN model_version INTEGER NOT NULL DEFAULT 1').catch(() => {});
