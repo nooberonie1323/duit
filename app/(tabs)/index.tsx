@@ -28,7 +28,7 @@ import {
   type DeleteDestination,
   type ReservationDeleteMode,
 } from '@/services/reservationDeleteService';
-import { createPoolReservation } from '@/services/reservationCreateService';
+import { createSingleSourceReservation } from '@/services/reservationCreateService';
 import {
   addEntry,
   deleteEntry,
@@ -153,6 +153,7 @@ export default function HomeScreen() {
   const [showNewReservation, setShowNewReservation] = useState(false);
   const [newResName, setNewResName] = useState('');
   const [newResAmount, setNewResAmount] = useState('');
+  const [newResSourceType, setNewResSourceType] = useState<'pool' | 'savings'>('pool');
   const [newResSaving, setNewResSaving] = useState(false);
   const [newResError, setNewResError] = useState<string | null>(null);
 
@@ -324,6 +325,7 @@ export default function HomeScreen() {
   function openNewReservation() {
     setNewResName('');
     setNewResAmount('');
+    setNewResSourceType('pool');
     setNewResError(null);
     setShowNewReservation(true);
   }
@@ -332,6 +334,12 @@ export default function HomeScreen() {
     setShowNewReservation(false);
     setNewResName('');
     setNewResAmount('');
+    setNewResSourceType('pool');
+    setNewResError(null);
+  }
+
+  function changeNewReservationSource(source: 'pool' | 'savings') {
+    setNewResSourceType(source);
     setNewResError(null);
   }
 
@@ -340,10 +348,11 @@ export default function HomeScreen() {
     setNewResSaving(true);
     setNewResError(null);
     try {
-      await createPoolReservation(db, {
+      await createSingleSourceReservation(db, {
         cycleId: data.cycleData.cycle.id,
         name: newResName,
         amount: parseFloat(newResAmount),
+        sourceType: newResSourceType,
       });
       closeNewReservation();
       await load();
@@ -547,29 +556,43 @@ export default function HomeScreen() {
     : null;
   const savingsCanContinue = savingsAmountValid && !savingsAmountError;
 
-  // New reservation (funded from the budget pool only)
+  // New reservation (funded from the budget pool or savings)
   const availablePool = Math.max(0, remainingPool);
+  const availableSavings = Math.max(
+    0,
+    Math.min(savingsBalance, cycleData.cycle.savings)
+  );
+  const newResAvailableAmount =
+    newResSourceType === 'pool' ? availablePool : availableSavings;
   const newResNameTrimmed = newResName.trim();
   const newResAmountNum = parseFloat(newResAmount) || 0;
   const newResAmountValid = Number.isFinite(newResAmountNum) && newResAmountNum > 0;
   const newResDuplicate = cycleData.reservations.some(
     r => r.name.trim().toLowerCase() === newResNameTrimmed.toLowerCase()
   );
-  const newResOverPool = newResAmountValid && newResAmountNum > availablePool + 0.005;
+  const newResOverAllocation =
+    newResAmountValid && newResAmountNum > newResAvailableAmount + 0.005;
   const newResErrorMessage = newResDuplicate
     ? 'A reservation with this name already exists'
-    : newResOverPool
-      ? 'That is more than the available budget pool'
+    : newResOverAllocation
+      ? newResSourceType === 'pool'
+        ? 'That is more than the available budget pool'
+        : 'That is more than your available savings'
       : null;
   const newResCanContinue =
     newResNameTrimmed.length > 0 &&
     newResNameTrimmed.length <= 40 &&
     newResAmountValid &&
     !newResDuplicate &&
-    !newResOverPool;
-  const newResProjectedDaily = newResAmountValid && cycleData.daysLeft > 0
-    ? (cycleData.leftInCycle - newResAmountNum) / cycleData.daysLeft
-    : null;
+    !newResOverAllocation;
+  const newResProjectedDaily =
+    newResAmountValid && cycleData.daysLeft > 0
+      ? newResSourceType === 'pool'
+        ? (cycleData.leftInCycle - newResAmountNum) / cycleData.daysLeft
+        : cycleData.leftInCycle / cycleData.daysLeft
+      : null;
+  const newResProjectedSavings =
+    newResSourceType === 'savings' ? savingsBalance - newResAmountNum : null;
 
   // ── Inline state helpers ────────────────────────────────────────────────────
   function statRow(label: string, value: string, valueColor: string = colors.textPrimary) {
@@ -951,7 +974,11 @@ export default function HomeScreen() {
         amount={newResAmount}
         onChangeAmount={v => { setNewResAmount(v.replace(/[^0-9.]/g, '')); setNewResError(null); }}
         availablePool={availablePool}
+        availableSavings={availableSavings}
+        sourceType={newResSourceType}
+        onChangeSourceType={changeNewReservationSource}
         projectedDaily={newResProjectedDaily}
+        projectedSavings={newResProjectedSavings}
         budgetAlert={cycleData.cycle.budget_alert}
         canContinue={newResCanContinue}
         saving={newResSaving}

@@ -1,23 +1,28 @@
 import { toDateStr } from '@/lib/db';
 import { getActiveCycle } from '@/services/cycleService';
 import { subtractFromPoolSnapshot } from '@/services/poolSnapshotService';
+import { getSavingsBalance, recordSavingsMovement } from '@/services/savingsService';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export interface CreatePoolReservationInput {
+export type ReservationCreateSource = 'pool' | 'savings';
+
+export interface CreateSingleSourceReservationInput {
   cycleId: number;
   name: string;
   amount: number;
+  sourceType: ReservationCreateSource;
 }
 
 const NAME_MAX_LENGTH = 40;
 const MONEY_EPSILON = 0.005;
 
-// Creates a mid-cycle reservation funded only by the budget pool. The whole
-// insert, the pool snapshot adjustment and the funding audit row are applied in
-// one transaction so a reservation can never exist without its funding record.
-export async function createPoolReservation(
+// Creates a mid-cycle reservation funded by exactly one source: the budget
+// pool or savings. The whole insert, the source adjustment and the funding
+// audit row are applied in one transaction so a reservation can never exist
+// without its funding record.
+export async function createSingleSourceReservation(
   db: SQLiteDatabase,
-  input: CreatePoolReservationInput
+  input: CreateSingleSourceReservationInput
 ): Promise<number> {
   const name = input.name.trim();
   if (!name) {
@@ -53,6 +58,43 @@ export async function createPoolReservation(
       throw new Error(`A reservation named "${name}" already exists`);
     }
 
+    if (input.sourceType === 'savings') {
+      const savingsBalance = await getSavingsBalance(db);
+      const availableSavings = Math.max(
+        0,
+        Math.min(savingsBalance, activeCycle.cycle.savings)
+      );
+      if (input.amount > availableSavings + MONEY_EPSILON) {
+        throw new Error('That is more than your available savings');
+      }
+
+      const insertResult = await db.runAsync(
+        'INSERT INTO reservations (cycle_id, name, amount) VALUES (?, ?, ?)',
+        [input.cycleId, name, input.amount]
+      );
+      const reservationId = insertResult.lastInsertRowId;
+
+      await db.runAsync(
+        'UPDATE cycles SET savings = savings - ? WHERE id = ?',
+        [input.amount, input.cycleId]
+      );
+      await recordSavingsMovement(db, {
+        cycleId: input.cycleId,
+        type: 'withdrawal',
+        amount: -input.amount,
+        note: `Reserved for ${name}`,
+      });
+
+      await db.runAsync(
+        `INSERT INTO reservation_funding (reservation_id, source_type, source_reservation_id, amount)
+         VALUES (?, ?, NULL, ?)`,
+        [reservationId, input.sourceType, input.amount]
+      );
+
+      await db.execAsync('COMMIT');
+      return reservationId;
+    }
+
     // Today's unreviewed spends are not part of the stored pool yet, so they
     // have to be subtracted before deciding how much can be reserved.
     const todaySpend = await db.getFirstAsync<{ total: number }>(
@@ -80,8 +122,8 @@ export async function createPoolReservation(
 
     await db.runAsync(
       `INSERT INTO reservation_funding (reservation_id, source_type, source_reservation_id, amount)
-       VALUES (?, 'pool', NULL, ?)`,
-      [reservationId, input.amount]
+       VALUES (?, ?, NULL, ?)`,
+      [reservationId, input.sourceType, input.amount]
     );
 
     await db.execAsync('COMMIT');
