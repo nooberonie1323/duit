@@ -38,6 +38,8 @@ export function ReservationModal({
 
   const remaining = reservation.amount - reservation.spent - reservation.released;
   const done = remaining <= 0;
+  const hasHistory = reservation.spent > 0 || reservation.released > 0;
+  const isLoanLinked = reservation.is_loan_linked === 1;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
@@ -195,13 +197,15 @@ export function ReservationModal({
                 </View>
               )}
 
-              {transactions.length === 0 && (
+              {!isLoanLinked && (
                 <Pressable
                   onPress={onDeleteReservation}
                   disabled={saving}
                   style={{ paddingVertical: 14, alignItems: 'center', borderRadius: 14, backgroundColor: '#FEF2F2', marginTop: 4 }}
                 >
-                  <Text style={{ fontSize: 13, color: colors.error, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Delete reservation</Text>
+                  <Text style={{ fontSize: 13, color: colors.error, fontFamily: 'PlusJakartaSans_600SemiBold' }}>
+                    {hasHistory ? 'Review before deleting' : 'Delete reservation'}
+                  </Text>
                 </Pressable>
               )}
             </ScrollView>

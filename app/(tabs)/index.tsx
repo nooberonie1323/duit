@@ -24,6 +24,7 @@ import {
 import {
   deleteReservation,
   type DeleteDestination,
+  type ReservationDeleteMode,
 } from '@/services/reservationDeleteService';
 import {
   addEntry,
@@ -141,6 +142,8 @@ export default function HomeScreen() {
   const [resConfirmingRelease, setResConfirmingRelease] = useState(false);
   const [showResDeleteConfirm, setShowResDeleteConfirm] = useState(false);
   const [resDeleteDestination, setResDeleteDestination] = useState<DeleteDestination>('pool');
+  const [resDeleteHistoryAction, setResDeleteHistoryAction] = useState<'archive' | 'mistake'>('archive');
+  const [resDeleteReason, setResDeleteReason] = useState('');
 
   // Catch-up
   const [catchUpNote, setCatchUpNote] = useState('');
@@ -313,6 +316,9 @@ export default function HomeScreen() {
     setResTransactions([]);
     setResAmount(''); setResNote(''); setResConfirmingRelease(false);
     setShowResDeleteConfirm(false);
+    setResDeleteDestination('pool');
+    setResDeleteHistoryAction('archive');
+    setResDeleteReason('');
   }
 
   async function refreshReservation(reservationId: number) {
@@ -355,9 +361,15 @@ export default function HomeScreen() {
 
   async function handleResDelete() {
     if (!selectedReservation || resSaving) return;
+    const hasHistory = selectedReservation.spent > 0 || selectedReservation.released > 0;
+    const mode: ReservationDeleteMode = hasHistory ? resDeleteHistoryAction : 'unused';
     setResSaving(true);
     try {
-      await deleteReservation(db, selectedReservation.id, resDeleteDestination);
+      await deleteReservation(db, selectedReservation.id, {
+        destination: resDeleteDestination,
+        mode,
+        reason: hasHistory ? resDeleteReason.trim() : '',
+      });
       await load();
       setShowResDeleteConfirm(false);
       closeReservation();
@@ -797,6 +809,8 @@ export default function HomeScreen() {
         onUndoLast={handleResUndoLast}
         onDeleteReservation={() => {
           setResDeleteDestination('pool');
+          setResDeleteHistoryAction('archive');
+          setResDeleteReason('');
           setShowResDeleteConfirm(true);
         }}
       />
@@ -804,6 +818,11 @@ export default function HomeScreen() {
       <DeleteReservationModal
         visible={showResDeleteConfirm}
         reservation={selectedReservation}
+        transactions={resTransactions}
+        historyAction={resDeleteHistoryAction}
+        onChangeHistoryAction={setResDeleteHistoryAction}
+        reason={resDeleteReason}
+        onChangeReason={setResDeleteReason}
         destination={resDeleteDestination}
         onChangeDestination={setResDeleteDestination}
         onConfirm={handleResDelete}

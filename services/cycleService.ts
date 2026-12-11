@@ -25,6 +25,7 @@ export interface ReservationRow {
   released: number;
   archived_at: string | null;
   deleted_at: string | null;
+  is_loan_linked: number;
 }
 
 export interface CreateCycleInput {
@@ -104,7 +105,8 @@ export async function getActiveCycle(db: SQLiteDatabase): Promise<ActiveCycleDat
   const reservationRows = await db.getAllAsync<ReservationRow>(
     `SELECT r.id, r.cycle_id, r.name, r.amount, r.archived_at, r.deleted_at,
             COALESCE(SUM(CASE WHEN rt.type = 'spend' THEN rt.amount ELSE 0 END), 0) as spent,
-            COALESCE(SUM(CASE WHEN rt.type = 'release' THEN rt.amount ELSE 0 END), 0) as released
+            COALESCE(SUM(CASE WHEN rt.type = 'release' THEN rt.amount ELSE 0 END), 0) as released,
+            CASE WHEN EXISTS (SELECT 1 FROM loan_repayment_records lrr WHERE lrr.reservation_id = r.id) THEN 1 ELSE 0 END as is_loan_linked
      FROM reservations r
      LEFT JOIN reservation_transactions rt ON rt.reservation_id = r.id AND rt.voided_at IS NULL
      WHERE r.cycle_id = ?
