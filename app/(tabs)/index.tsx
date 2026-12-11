@@ -1,6 +1,7 @@
 import { useThemeColors } from '@/contexts/theme';
 import { fromDateStr, toDateStr } from '@/lib/db';
 import { DeleteConfirmModal } from '@/components/home/DeleteConfirmModal';
+import { DeleteReservationModal } from '@/components/home/DeleteReservationModal';
 import { MissedReviewState } from '@/components/home/MissedReviewState';
 import { MoneySnapshot } from '@/components/home/MoneySnapshot';
 import { NormalState } from '@/components/home/NormalState';
@@ -15,12 +16,15 @@ import {
 } from '@/services/savingsService';
 import { SpendModal } from '@/components/home/SpendModal';
 import {
-  deleteReservation,
   getActiveCycle,
   getCycleTotalSpent,
   type ActiveCycleData,
   type ReservationRow,
 } from '@/services/cycleService';
+import {
+  deleteReservation,
+  type DeleteDestination,
+} from '@/services/reservationDeleteService';
 import {
   addEntry,
   deleteEntry,
@@ -135,6 +139,8 @@ export default function HomeScreen() {
   const [resNote, setResNote] = useState('');
   const [resSaving, setResSaving] = useState(false);
   const [resConfirmingRelease, setResConfirmingRelease] = useState(false);
+  const [showResDeleteConfirm, setShowResDeleteConfirm] = useState(false);
+  const [resDeleteDestination, setResDeleteDestination] = useState<DeleteDestination>('pool');
 
   // Catch-up
   const [catchUpNote, setCatchUpNote] = useState('');
@@ -306,6 +312,7 @@ export default function HomeScreen() {
     setSelectedReservation(null);
     setResTransactions([]);
     setResAmount(''); setResNote(''); setResConfirmingRelease(false);
+    setShowResDeleteConfirm(false);
   }
 
   async function refreshReservation(reservationId: number) {
@@ -350,8 +357,9 @@ export default function HomeScreen() {
     if (!selectedReservation || resSaving) return;
     setResSaving(true);
     try {
-      await deleteReservation(db, selectedReservation.id);
+      await deleteReservation(db, selectedReservation.id, resDeleteDestination);
       await load();
+      setShowResDeleteConfirm(false);
       closeReservation();
     } catch (e) {
       console.error('[reservation delete error]', e);
@@ -787,7 +795,20 @@ export default function HomeScreen() {
         onCancelRelease={() => setResConfirmingRelease(false)}
         onUseFullAmount={() => setResAmount(String(resRemaining))}
         onUndoLast={handleResUndoLast}
-        onDeleteReservation={handleResDelete}
+        onDeleteReservation={() => {
+          setResDeleteDestination('pool');
+          setShowResDeleteConfirm(true);
+        }}
+      />
+
+      <DeleteReservationModal
+        visible={showResDeleteConfirm}
+        reservation={selectedReservation}
+        destination={resDeleteDestination}
+        onChangeDestination={setResDeleteDestination}
+        onConfirm={handleResDelete}
+        onCancel={() => setShowResDeleteConfirm(false)}
+        deleting={resSaving}
       />
       <SavingsModal
         visible={showSavingsModal}
