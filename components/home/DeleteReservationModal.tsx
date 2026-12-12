@@ -1,7 +1,8 @@
 import { useThemeColors } from '@/contexts/theme';
 import type { ReservationRow } from '@/services/cycleService';
 import type { ReservationTransactionRow } from '@/services/reservationService';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface Props {
   visible: boolean;
@@ -35,6 +36,7 @@ export function DeleteReservationModal({
   deleting = false,
 }: Props) {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   if (!visible || !reservation) return null;
 
   const hasHistory = reservation.spent > 0 || reservation.released > 0;
@@ -115,18 +117,44 @@ export function DeleteReservationModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
-      <Pressable
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 24 }}
-        onPress={onCancel}
-      >
-        <Pressable onPress={() => {}} style={{ width: '100%', maxHeight: '85%' }}>
-          <View style={{ backgroundColor: colors.card, borderRadius: 20, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 20, maxHeight: '85%' }}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={{ fontSize: 17, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary, marginBottom: 8 }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
+        <View style={{
+          backgroundColor: colors.card,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          maxHeight: '90%',
+          paddingHorizontal: 20,
+          paddingTop: 20,
+          paddingBottom: Math.max(insets.bottom, 20),
+        }}>
+          <View style={{ alignItems: 'center', marginBottom: 12 }}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border }} />
+          </View>
+
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 17, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary }}>
                 {hasHistory ? `Review "${reservation.name}"` : `Delete "${reservation.name}"?`}
               </Text>
+            </View>
+            <Pressable onPress={onCancel} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close">
+              <Text style={{ fontSize: 22, color: colors.textSecondary, lineHeight: 24, includeFontPadding: false }}>×</Text>
+            </Pressable>
+          </View>
 
-              {hasHistory ? (
+          <ScrollView
+            style={{ flexShrink: 1 }}
+            contentContainerStyle={{ paddingBottom: 12 }}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {hasHistory ? (
                 <>
                   <Text style={{ fontSize: 14, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_400Regular', marginBottom: 14 }}>
                     This reservation has activity. Review its history before deciding what to do.
@@ -207,36 +235,36 @@ export function DeleteReservationModal({
                 </View>
               )}
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Pressable
-                  onPress={onCancel}
-                  disabled={deleting}
-                  style={{ flex: 1, paddingVertical: 14, alignItems: 'center', borderRadius: 14, borderWidth: 1.5, borderColor: colors.border }}
-                >
-                  <Text style={{ fontSize: 15, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={onConfirm}
-                  disabled={deleting || isReasonMissing}
-                  style={{
-                    flex: 1,
-                    paddingVertical: 14,
-                    alignItems: 'center',
-                    borderRadius: 14,
-                    backgroundColor: confirmLabel === 'Archive' ? colors.primary : colors.error,
-                    opacity: deleting || isReasonMissing ? 0.4 : 1,
-                  }}
-                >
-                  {deleting
-                    ? <ActivityIndicator color="#fff" />
-                    : <Text style={{ fontSize: 15, color: '#fff', fontFamily: 'PlusJakartaSans_600SemiBold' }}>{confirmLabel}</Text>
-                  }
-                </Pressable>
-              </View>
             </ScrollView>
-          </View>
-        </Pressable>
-      </Pressable>
+
+            <View style={{ flexDirection: 'row', gap: 10, paddingTop: 12 }}>
+              <Pressable
+                onPress={onCancel}
+                disabled={deleting}
+                style={{ flex: 1, paddingVertical: 14, alignItems: 'center', borderRadius: 14, borderWidth: 1.5, borderColor: colors.border }}
+              >
+                <Text style={{ fontSize: 15, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={onConfirm}
+                disabled={deleting || isReasonMissing}
+                style={{
+                  flex: 1,
+                  paddingVertical: 14,
+                  alignItems: 'center',
+                  borderRadius: 14,
+                  backgroundColor: confirmLabel === 'Archive' ? colors.primary : colors.error,
+                  opacity: deleting || isReasonMissing ? 0.4 : 1,
+                }}
+              >
+                {deleting
+                  ? <ActivityIndicator color="#fff" />
+                  : <Text style={{ fontSize: 15, color: '#fff', fontFamily: 'PlusJakartaSans_600SemiBold' }}>{confirmLabel}</Text>
+                }
+              </Pressable>
+            </View>
+        </View>
+      </View>
     </Modal>
   );
 }

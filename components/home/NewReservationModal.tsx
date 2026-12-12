@@ -1,7 +1,8 @@
 import { useThemeColors } from '@/contexts/theme';
 import type { ReservationFundingSourceType } from '@/services/reservationCreateService';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useEffect, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const NAME_MAX_LENGTH = 40;
 
@@ -70,6 +71,7 @@ export function NewReservationModal({
   onConfirm,
 }: Props) {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const [step, setStep] = useState<1 | 2>(1);
 
   // Every fresh open starts on the details step.
@@ -97,35 +99,49 @@ export function NewReservationModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 24 }}
-        onPress={onClose}
-      >
-        <Pressable onPress={() => {}} style={{ width: '100%', maxHeight: '85%' }}>
-          <View style={{ backgroundColor: colors.card, borderRadius: 20, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 20 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 17, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary }}>
-                  {step === 1 ? 'New reservation' : 'Confirm reservation'}
-                </Text>
-                {step === 1 && (
-                  <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, marginTop: 2 }}>
-                    Fund it from the pool, savings, or another reservation.
-                  </Text>
-                )}
-              </View>
-              <Pressable onPress={onClose} hitSlop={8}>
-                <Text style={{ fontSize: 22, color: colors.textSecondary, lineHeight: 24, includeFontPadding: false }}>×</Text>
-              </Pressable>
-            </View>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
+        <View style={{
+          backgroundColor: colors.card,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          maxHeight: '90%',
+          paddingHorizontal: 20,
+          paddingTop: 20,
+          paddingBottom: Math.max(insets.bottom, 20),
+        }}>
+          <View style={{ alignItems: 'center', marginBottom: 12 }}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border }} />
+          </View>
 
-            {step === 1 ? (
-              <ScrollView
-                style={{ maxHeight: 480 }}
-                contentContainerStyle={{ paddingBottom: 4 }}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-              >
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 17, fontFamily: 'PlusJakartaSans_700Bold', color: colors.textPrimary }}>
+                {step === 1 ? 'New reservation' : 'Confirm reservation'}
+              </Text>
+              {step === 1 && (
+                <Text style={{ fontSize: 13, fontFamily: 'PlusJakartaSans_400Regular', color: colors.textSecondary, marginTop: 2 }}>
+                  Fund it from the pool, savings, or another reservation.
+                </Text>
+              )}
+            </View>
+            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close">
+              <Text style={{ fontSize: 22, color: colors.textSecondary, lineHeight: 24, includeFontPadding: false }}>×</Text>
+            </Pressable>
+          </View>
+
+          {step === 1 ? (
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              contentContainerStyle={{ paddingBottom: 12 }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
                 <Text style={{ fontSize: 11, fontFamily: 'PlusJakartaSans_600SemiBold', color: colors.textSecondary, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 6 }}>
                   Name
                 </Text>
@@ -287,20 +303,13 @@ export function NewReservationModal({
                     <Text style={{ fontSize: 13, color: colors.error, fontFamily: 'PlusJakartaSans_500Medium' }}>{error}</Text>
                   </View>
                 )}
-
-                <Pressable
-                  onPress={() => { onContinue(); setStep(2); }}
-                  disabled={!canContinue || saving}
-                  style={{ paddingVertical: 14, alignItems: 'center', borderRadius: 14, backgroundColor: colors.primary, opacity: canContinue && !saving ? 1 : 0.4 }}
-                >
-                  <Text style={{ fontSize: 15, color: '#fff', fontFamily: 'PlusJakartaSans_600SemiBold' }}>Continue →</Text>
-                </Pressable>
               </ScrollView>
             ) : (
               <ScrollView
-                style={{ maxHeight: 480 }}
-                contentContainerStyle={{ paddingBottom: 4 }}
+                style={{ flexShrink: 1 }}
+                contentContainerStyle={{ paddingBottom: 12 }}
                 showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
               >
                 <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 14, marginBottom: 16, gap: 10 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -377,7 +386,19 @@ export function NewReservationModal({
                     <Text style={{ fontSize: 13, color: colors.error, fontFamily: 'PlusJakartaSans_500Medium' }}>{error}</Text>
                   </View>
                 )}
+              </ScrollView>
+            )}
 
+            <View style={{ paddingTop: 12 }}>
+              {step === 1 ? (
+                <Pressable
+                  onPress={() => { onContinue(); setStep(2); }}
+                  disabled={!canContinue || saving}
+                  style={{ paddingVertical: 14, alignItems: 'center', borderRadius: 14, backgroundColor: colors.primary, opacity: canContinue && !saving ? 1 : 0.4 }}
+                >
+                  <Text style={{ fontSize: 15, color: '#fff', fontFamily: 'PlusJakartaSans_600SemiBold' }}>Continue →</Text>
+                </Pressable>
+              ) : (
                 <View style={{ gap: 10 }}>
                   <Pressable
                     onPress={onConfirm}
@@ -397,11 +418,10 @@ export function NewReservationModal({
                     <Text style={{ fontSize: 15, color: colors.textSecondary, fontFamily: 'PlusJakartaSans_600SemiBold' }}>Back</Text>
                   </Pressable>
                 </View>
-              </ScrollView>
-            )}
-          </View>
-        </Pressable>
-      </Pressable>
+              )}
+            </View>
+        </View>
+      </View>
     </Modal>
   );
 }

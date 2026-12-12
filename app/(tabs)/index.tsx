@@ -646,7 +646,7 @@ export default function HomeScreen() {
   });
   const newResAllLinesValid = newResParsedLines.every((entry) => entry.isValid);
   const newResFundedTotal = newResParsedLines.reduce(
-    (sum, entry) => sum + (entry.isValid ? entry.amount : 0),
+    (sum, entry) => sum + entry.amount,
     0
   );
   const newResFundingMatches =
@@ -683,7 +683,7 @@ export default function HomeScreen() {
   );
   const newResProjectedDaily =
     cycleData.daysLeft > 0
-      ? (cycleData.leftInCycle - newResPoolTotal) / cycleData.daysLeft
+      ? (remainingPool - newResPoolTotal) / cycleData.daysLeft
       : null;
   const newResProjectedSavings =
     newResSavingsTotal > 0 ? savingsBalance - newResSavingsTotal : null;
