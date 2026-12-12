@@ -1,9 +1,15 @@
 import { useThemeColors } from '@/contexts/theme';
 import { fromDateStr, toDateStr } from '@/lib/db';
 import { DeleteConfirmModal } from '@/components/home/DeleteConfirmModal';
+import { DeleteReservationModal } from '@/components/home/DeleteReservationModal';
 import { MissedReviewState } from '@/components/home/MissedReviewState';
 import { MoneySnapshot } from '@/components/home/MoneySnapshot';
 import { NormalState } from '@/components/home/NormalState';
+import { NewReservationModal } from '@/components/home/NewReservationModal';
+import type {
+  NewReservationFundingLine,
+  NewReservationSourceOption,
+} from '@/components/home/NewReservationModal';
 import { ReservationModal } from '@/components/home/ReservationModal';
 import { ReviewState } from '@/components/home/ReviewState';
 import { SavingsModal } from '@/components/home/SavingsModal';
@@ -15,12 +21,18 @@ import {
 } from '@/services/savingsService';
 import { SpendModal } from '@/components/home/SpendModal';
 import {
-  deleteReservation,
   getActiveCycle,
   getCycleTotalSpent,
   type ActiveCycleData,
   type ReservationRow,
 } from '@/services/cycleService';
+import {
+  deleteReservation,
+  undoReservationDeletion,
+  type DeleteDestination,
+  type ReservationDeleteMode,
+} from '@/services/reservationDeleteService';
+import { createFundedReservation } from '@/services/reservationCreateService';
 import {
   addEntry,
   deleteEntry,
@@ -51,6 +63,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorToast } from '@/components/ui/ErrorToast';
+import { UndoToast } from '@/components/ui/UndoToast';
 import { ActivityIndicator, AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -75,6 +88,10 @@ interface EditingEntry {
 }
 
 type HomeStateType = 'normal' | 'waiting' | 'ended' | 'review' | 'post_review' | 'missed_review' | 'pending';
+
+function formatTaka(amount: number): string {
+  return `৳${Math.floor(Math.max(0, amount)).toLocaleString()}`;
+}
 
 function getHomeState(
   cycleData: ActiveCycleData,
@@ -135,6 +152,18 @@ export default function HomeScreen() {
   const [resNote, setResNote] = useState('');
   const [resSaving, setResSaving] = useState(false);
   const [resConfirmingRelease, setResConfirmingRelease] = useState(false);
+  const [showResDeleteConfirm, setShowResDeleteConfirm] = useState(false);
+  const [resDeleteDestination, setResDeleteDestination] = useState<DeleteDestination>('pool');
+  const [resDeleteHistoryAction, setResDeleteHistoryAction] = useState<'archive' | 'mistake'>('archive');
+  const [resDeleteReason, setResDeleteReason] = useState('');
+
+  // New reservation modal
+  const [showNewReservation, setShowNewReservation] = useState(false);
+  const [newResName, setNewResName] = useState('');
+  const [newResAmount, setNewResAmount] = useState('');
+  const [newResFundingLines, setNewResFundingLines] = useState<NewReservationFundingLine[]>([]);
+  const [newResSaving, setNewResSaving] = useState(false);
+  const [newResError, setNewResError] = useState<string | null>(null);
 
   // Catch-up
   const [catchUpNote, setCatchUpNote] = useState('');
@@ -150,6 +179,11 @@ export default function HomeScreen() {
   // Error toast
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
+
+  // Undo toast (reservation deletion)
+  const [undoDeletionId, setUndoDeletionId] = useState<number | null>(null);
+  const [undoToastMessage, setUndoToastMessage] = useState('');
+  const [undoInProgress, setUndoInProgress] = useState(false);
 
   const load = useCallback(async () => {
     const [settings, cycleData, openPlan, savingsBalance, savingsHistory] = await Promise.all([
@@ -296,7 +330,77 @@ export default function HomeScreen() {
   }
 
   // ── Reservation handlers ────────────────────────────────────────────────────
+  function openNewReservation() {
+    setNewResName('');
+    setNewResAmount('');
+    setNewResFundingLines([]);
+    setNewResError(null);
+    setShowNewReservation(true);
+  }
+
+  function closeNewReservation() {
+    setShowNewReservation(false);
+    setNewResName('');
+    setNewResAmount('');
+    setNewResFundingLines([]);
+    setNewResError(null);
+  }
+
+  function addNewReservationSource(option: NewReservationSourceOption) {
+    setNewResFundingLines((lines) => {
+      if (lines.some((line) => line.key === option.key)) return lines;
+      return [
+        ...lines,
+        {
+          key: option.key,
+          sourceType: option.sourceType,
+          sourceReservationId: option.sourceReservationId,
+          amount: '',
+        },
+      ];
+    });
+    setNewResError(null);
+  }
+
+  function changeNewReservationFundingAmount(key: string, value: string) {
+    const sanitized = value.replace(/[^0-9.]/g, '');
+    setNewResFundingLines((lines) =>
+      lines.map((line) => (line.key === key ? { ...line, amount: sanitized } : line))
+    );
+    setNewResError(null);
+  }
+
+  function removeNewReservationSource(key: string) {
+    setNewResFundingLines((lines) => lines.filter((line) => line.key !== key));
+    setNewResError(null);
+  }
+
+  async function handleCreateNewReservation() {
+    if (!data || newResSaving) return;
+    setNewResSaving(true);
+    setNewResError(null);
+    try {
+      await createFundedReservation(db, {
+        cycleId: data.cycleData.cycle.id,
+        name: newResName,
+        amount: newResAmountNum,
+        funding: newResFundingLines.map((line) => ({
+          sourceType: line.sourceType,
+          sourceReservationId: line.sourceReservationId,
+          amount: parseFloat(line.amount) || 0,
+        })),
+      });
+      closeNewReservation();
+      await load();
+    } catch (e) {
+      setNewResError(e instanceof Error ? e.message : 'Failed to create the reservation. Please try again.');
+    } finally {
+      setNewResSaving(false);
+    }
+  }
+
   async function openReservation(r: ReservationRow) {
+    setUndoDeletionId(null);
     setSelectedReservation(r);
     setResAmount(''); setResNote(''); setResConfirmingRelease(false);
     setResTransactions(await getReservationTransactions(db, r.id));
@@ -306,6 +410,10 @@ export default function HomeScreen() {
     setSelectedReservation(null);
     setResTransactions([]);
     setResAmount(''); setResNote(''); setResConfirmingRelease(false);
+    setShowResDeleteConfirm(false);
+    setResDeleteDestination('pool');
+    setResDeleteHistoryAction('archive');
+    setResDeleteReason('');
   }
 
   async function refreshReservation(reservationId: number) {
@@ -348,16 +456,45 @@ export default function HomeScreen() {
 
   async function handleResDelete() {
     if (!selectedReservation || resSaving) return;
+    const hasHistory = selectedReservation.spent > 0 || selectedReservation.released > 0;
+    const mode: ReservationDeleteMode = hasHistory ? resDeleteHistoryAction : 'unused';
     setResSaving(true);
     try {
-      await deleteReservation(db, selectedReservation.id);
+      const deletionId = await deleteReservation(db, selectedReservation.id, {
+        destination: resDeleteDestination,
+        mode,
+        reason: hasHistory ? resDeleteReason.trim() : '',
+      });
       await load();
+      setShowResDeleteConfirm(false);
       closeReservation();
+      if (deletionId !== null) {
+        setUndoToastMessage(mode === 'archive' ? 'Reservation archived' : 'Reservation deleted');
+        setUndoDeletionId(deletionId);
+      } else {
+        setUndoDeletionId(null);
+      }
     } catch (e) {
       console.error('[reservation delete error]', e);
       showError('Failed to delete reservation.');
     } finally {
       setResSaving(false);
+    }
+  }
+
+  async function handleUndoReservationDelete() {
+    if (undoDeletionId === null || undoInProgress) return;
+    setUndoInProgress(true);
+    try {
+      await undoReservationDeletion(db, undoDeletionId);
+      setUndoDeletionId(null);
+      setUndoToastMessage('');
+      await load();
+    } catch (e) {
+      console.error('[reservation undo delete error]', e);
+      showError(e instanceof Error ? e.message : 'Failed to undo the reservation deletion.');
+    } finally {
+      setUndoInProgress(false);
     }
   }
 
@@ -454,6 +591,102 @@ export default function HomeScreen() {
     ? `Exceeds ৳${Math.floor(savingsBalance).toLocaleString()} available`
     : null;
   const savingsCanContinue = savingsAmountValid && !savingsAmountError;
+
+  // New reservation (funded from the pool, savings, or other reservations)
+  const availablePool = Math.max(0, remainingPool);
+  const availableSavings = Math.max(
+    0,
+    Math.min(savingsBalance, cycleData.cycle.savings)
+  );
+  const newResSourceOptions: NewReservationSourceOption[] = [
+    {
+      key: 'pool',
+      label: 'Budget pool',
+      sourceType: 'pool',
+      sourceReservationId: null,
+      available: availablePool,
+    },
+    {
+      key: 'savings',
+      label: 'Savings',
+      sourceType: 'savings',
+      sourceReservationId: null,
+      available: availableSavings,
+    },
+    ...cycleData.reservations
+      .filter((r) => r.is_loan_linked !== 1)
+      .map((r) => {
+        const remaining = Math.max(0, r.amount - r.spent - r.released);
+        return {
+          key: `reservation:${r.id}`,
+          label: r.name,
+          sourceType: 'reservation' as const,
+          sourceReservationId: r.id,
+          available: remaining,
+        };
+      })
+      .filter((option) => option.available > 0),
+  ];
+  const newResNameTrimmed = newResName.trim();
+  const newResAmountNum = parseFloat(newResAmount) || 0;
+  const newResAmountValid = Number.isFinite(newResAmountNum) && newResAmountNum > 0;
+  const newResDuplicate = cycleData.reservations.some(
+    r => r.name.trim().toLowerCase() === newResNameTrimmed.toLowerCase()
+  );
+  const newResParsedLines = newResFundingLines.map((line) => {
+    const option = newResSourceOptions.find((o) => o.key === line.key);
+    const parsed = parseFloat(line.amount);
+    const lineAmount = Number.isFinite(parsed) ? parsed : 0;
+    return {
+      line,
+      option,
+      amount: lineAmount,
+      isValid: lineAmount > 0 && option !== undefined && lineAmount <= option.available + 0.005,
+    };
+  });
+  const newResAllLinesValid = newResParsedLines.every((entry) => entry.isValid);
+  const newResFundedTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + entry.amount,
+    0
+  );
+  const newResFundingMatches =
+    newResAmountValid &&
+    Math.abs(newResFundedTotal - newResAmountNum) <= 0.005;
+  const newResOverAllocationEntry = newResParsedLines.find(
+    (entry) => entry.option !== undefined && entry.amount > entry.option.available + 0.005
+  );
+  const newResFundingExceeds =
+    newResAmountValid &&
+    newResFundedTotal > newResAmountNum + 0.005;
+  const newResErrorMessage = newResDuplicate
+    ? 'A reservation with this name already exists'
+    : newResOverAllocationEntry
+      ? `${newResOverAllocationEntry.option?.label ?? 'That source'} only has ${formatTaka(newResOverAllocationEntry.option?.available ?? 0)} available`
+      : newResFundingExceeds
+        ? 'Funding exceeds the reservation amount'
+        : null;
+  const newResCanContinue =
+    newResNameTrimmed.length > 0 &&
+    newResNameTrimmed.length <= 40 &&
+    newResAmountValid &&
+    !newResDuplicate &&
+    newResFundingLines.length > 0 &&
+    newResAllLinesValid &&
+    newResFundingMatches;
+  const newResPoolTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + (entry.line.sourceType === 'pool' ? entry.amount : 0),
+    0
+  );
+  const newResSavingsTotal = newResParsedLines.reduce(
+    (sum, entry) => sum + (entry.line.sourceType === 'savings' ? entry.amount : 0),
+    0
+  );
+  const newResProjectedDaily =
+    cycleData.daysLeft > 0
+      ? (remainingPool - newResPoolTotal) / cycleData.daysLeft
+      : null;
+  const newResProjectedSavings =
+    newResSavingsTotal > 0 ? savingsBalance - newResSavingsTotal : null;
 
   // ── Inline state helpers ────────────────────────────────────────────────────
   function statRow(label: string, value: string, valueColor: string = colors.textPrimary) {
@@ -742,6 +975,7 @@ export default function HomeScreen() {
           onSelectReservation={openReservation}
           savingsBalance={savingsBalance}
           onPressSavings={openSavings}
+          onNewReservation={openNewReservation}
         />
       )}
 
@@ -787,7 +1021,28 @@ export default function HomeScreen() {
         onCancelRelease={() => setResConfirmingRelease(false)}
         onUseFullAmount={() => setResAmount(String(resRemaining))}
         onUndoLast={handleResUndoLast}
-        onDeleteReservation={handleResDelete}
+        onDeleteReservation={() => {
+          setUndoDeletionId(null);
+          setResDeleteDestination('pool');
+          setResDeleteHistoryAction('archive');
+          setResDeleteReason('');
+          setShowResDeleteConfirm(true);
+        }}
+      />
+
+      <DeleteReservationModal
+        visible={showResDeleteConfirm}
+        reservation={selectedReservation}
+        transactions={resTransactions}
+        historyAction={resDeleteHistoryAction}
+        onChangeHistoryAction={setResDeleteHistoryAction}
+        reason={resDeleteReason}
+        onChangeReason={setResDeleteReason}
+        destination={resDeleteDestination}
+        onChangeDestination={setResDeleteDestination}
+        onConfirm={handleResDelete}
+        onCancel={() => setShowResDeleteConfirm(false)}
+        deleting={resSaving}
       />
       <SavingsModal
         visible={showSavingsModal}
@@ -805,6 +1060,37 @@ export default function HomeScreen() {
         onContinue={() => setSavingsStep(2)}
         onBack={() => setSavingsStep(1)}
         onConfirm={handleSavingsWithdraw}
+      />
+      <NewReservationModal
+        visible={showNewReservation}
+        name={newResName}
+        onChangeName={v => { setNewResName(v); setNewResError(null); }}
+        amount={newResAmount}
+        onChangeAmount={v => { setNewResAmount(v.replace(/[^0-9.]/g, '')); setNewResError(null); }}
+        sourceOptions={newResSourceOptions}
+        fundingLines={newResFundingLines}
+        onAddSource={addNewReservationSource}
+        onChangeFundingAmount={changeNewReservationFundingAmount}
+        onRemoveSource={removeNewReservationSource}
+        fundedTotal={newResFundedTotal}
+        projectedDaily={newResProjectedDaily}
+        projectedSavings={newResProjectedSavings}
+        budgetAlert={cycleData.cycle.budget_alert}
+        canContinue={newResCanContinue}
+        saving={newResSaving}
+        error={newResError ?? newResErrorMessage}
+        onClose={closeNewReservation}
+        onContinue={() => setNewResError(null)}
+        onConfirm={handleCreateNewReservation}
+      />
+
+      <UndoToast
+        deletionId={undoDeletionId}
+        message={undoToastMessage}
+        onUndo={handleUndoReservationDelete}
+        onDismiss={() => setUndoDeletionId(null)}
+        undoing={undoInProgress}
+        bottomOffset={errorMsg ? navPillOffset + 72 : navPillOffset + 16}
       />
       <ErrorToast
         message={errorMsg}

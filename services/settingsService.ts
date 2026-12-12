@@ -36,6 +36,8 @@ export async function resetAppData(db: SQLiteDatabase): Promise<void> {
     await db.execAsync('DELETE FROM savings_account');
     await db.execAsync('DELETE FROM entries');
     await db.execAsync('DELETE FROM days');
+    await db.execAsync('DELETE FROM reservation_funding');
+    await db.execAsync('DELETE FROM reservation_deletions');
     await db.execAsync('DELETE FROM reservations');
     await db.execAsync('DELETE FROM archived_savings');
     await db.execAsync('DELETE FROM cycles');

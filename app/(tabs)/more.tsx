@@ -401,6 +401,18 @@ export default function MoreScreen() {
         {/* App */}
         <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>App</Text>
         <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <Pressable
+            onPress={() => router.push('/reservations-history')}
+            style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16 }}
+          >
+            <Text style={{ flex: 1, fontSize: 14, fontFamily: 'PlusJakartaSans_500Medium', color: colors.textPrimary }}>
+              Reservations history
+            </Text>
+            <Text style={{ fontSize: 16, color: colors.textSecondary }}>›</Text>
+          </Pressable>
+
+          <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />
+
           {/* Check for updates row */}
           {(updateStatus === 'idle' || updateStatus === 'checking' || updateStatus === 'up-to-date') && (
             <Pressable
